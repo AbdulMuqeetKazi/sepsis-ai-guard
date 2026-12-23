@@ -2,9 +2,10 @@
 
 import uuid
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.schemas.patient_schema import PatientInput, PatientRecord
+from app.services import supabase_service
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
 
@@ -18,6 +19,15 @@ def list_patients() -> dict:
         "count": len(_patients),
         "patients": [p.model_dump() for p in _patients.values()],
     }
+
+
+@router.get("/history")
+def list_patient_history(
+    limit: int = Query(default=50, ge=1, le=100, description="Max history records to return"),
+) -> dict:
+    """List saved patient prediction history across all risk levels."""
+    history = supabase_service.get_patient_history(limit=limit)
+    return {"count": len(history), "history": history}
 
 
 @router.post("", response_model=PatientRecord)

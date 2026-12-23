@@ -31,6 +31,24 @@ export interface PatientRecord extends PatientInput {
   patient_id: string;
 }
 
+export interface PatientHistoryRecord {
+  prediction_id: string;
+  patient_uuid?: string | null;
+  patient_id: string;
+  vitals_id?: string | null;
+  alert_id?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  sepsis_probability: number;
+  risk_level: string;
+  prediction: number;
+  model_version: string;
+  explanation: string[];
+  recommendation: string;
+  created_at?: string | null;
+  vitals?: PatientInput;
+}
+
 export interface PredictionRequest extends PatientInput {
   patient_id?: string | null;
 }

@@ -30,6 +30,11 @@ class ReasoningAgent:
                         f"Monitoring agent flagged: {flag.replace('_', ' ')}."
                     )
 
+        if not explanations:
+            explanations.append(
+                "All provided vital signs and laboratory values are within standard clinical reference thresholds; no high-risk rule triggers were flagged."
+            )
+
         return {
             "agent": self.name,
             "risk_level": risk_level,

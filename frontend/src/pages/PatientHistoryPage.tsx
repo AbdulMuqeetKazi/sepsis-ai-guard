@@ -1,6 +1,6 @@
 import { Bot, Eye, PlusCircle, Search } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Card,
   DemoNotice,
@@ -9,49 +9,59 @@ import {
   RiskBadge,
 } from '../components/common/UiPrimitives';
 import { PageHeader } from '../components/layout/PageHeader';
-import * as alertService from '../services/alertService';
+import { usePredictionSession } from '../context/PredictionContext';
 import * as patientService from '../services/patientService';
-import type { AlertRecord, PatientRecord } from '../types/api';
+import type { PatientHistoryRecord } from '../types/api';
 import { formatDateTime, safeValue } from '../utils/formatters';
-import { normalizeRiskLevel } from '../utils/riskUtils';
+import { formatProbability, normalizeRiskLevel } from '../utils/riskUtils';
+import { deriveAbnormalFeatures } from '../utils/vitalsUtils';
 
 export default function PatientHistoryPage() {
-  const [patients, setPatients] = useState<PatientRecord[]>([]);
-  const [alerts, setAlerts] = useState<AlertRecord[]>([]);
+  const navigate = useNavigate();
+  const { setSession } = usePredictionSession();
+  const [records, setRecords] = useState<PatientHistoryRecord[]>([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<'all' | 'low' | 'medium' | 'high' | 'critical'>('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.allSettled([patientService.getPatients(), alertService.getAlerts(20)]).then(
-      ([patientsResult, alertsResult]) => {
-        if (patientsResult.status === 'fulfilled') setPatients(patientsResult.value.patients);
-        if (alertsResult.status === 'fulfilled') setAlerts(alertsResult.value.alerts);
-
-        const errors = [patientsResult, alertsResult]
-          .filter((result) => result.status === 'rejected')
-          .map((result) => (result as PromiseRejectedResult).reason.message);
-        if (errors.length) setError(errors.join(' · '));
-        setLoading(false);
-      },
-    );
+    patientService
+      .getPatientHistory(50)
+      .then((data) => setRecords(data.history))
+      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load patient history'))
+      .finally(() => setLoading(false));
   }, []);
 
-  const rows = useMemo(() => {
-    return patients.map((patient) => {
-      const relatedAlert = alerts.find((alert) => alert.patient_id === patient.patient_id);
-      const riskLevel = relatedAlert?.risk_level ?? relatedAlert?.severity ?? 'Not available';
-      return { patient, relatedAlert, riskLevel };
+  const openRecordInSession = (record: PatientHistoryRecord, targetRoute: '/predict/result' | '/assistant') => {
+    const formData = record.vitals ?? {};
+    setSession({
+      patientCode: record.patient_id,
+      formData,
+      result: {
+        sepsis_probability: record.sepsis_probability,
+        risk_level: record.risk_level,
+        prediction: record.prediction,
+        explanation: record.explanation ?? [],
+        recommendation: record.recommendation ?? '',
+        agent_summary: {},
+        model_version: record.model_version ?? 'v1.0.0',
+        patient_uuid: record.patient_uuid ?? null,
+        vitals_id: record.vitals_id ?? null,
+        prediction_id: record.prediction_id ?? null,
+        alert_id: record.alert_id ?? null,
+      },
+      abnormalFeatures: deriveAbnormalFeatures(formData),
     });
-  }, [patients, alerts]);
+    navigate(targetRoute);
+  };
 
-  const filtered = rows.filter(({ patient, riskLevel }) => {
+  const filtered = records.filter((record) => {
     const matchesSearch =
-      patient.patient_id.toLowerCase().includes(search.toLowerCase()) ||
-      String(patient.gender ?? '').toLowerCase().includes(search.toLowerCase());
+      record.patient_id.toLowerCase().includes(search.toLowerCase()) ||
+      String(record.gender ?? '').toLowerCase().includes(search.toLowerCase());
     const matchesFilter =
-      filter === 'all' || normalizeRiskLevel(String(riskLevel)) === filter;
+      filter === 'all' || normalizeRiskLevel(String(record.risk_level)) === filter;
     return matchesSearch && matchesFilter;
   });
 
@@ -61,7 +71,7 @@ export default function PatientHistoryPage() {
     <div className="max-w-6xl space-y-4">
       <PageHeader
         title="Patient History"
-        description="Available patient records and linked alert context from the backend."
+        description="Saved patient prediction records across all risk levels from the backend."
         action={
           <Link
             to="/predict"
@@ -104,7 +114,7 @@ export default function PatientHistoryPage() {
         </div>
 
         {filtered.length === 0 ? (
-          <DemoNotice message="No matching patients found." />
+          <DemoNotice message="No matching prediction records found." />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -113,43 +123,44 @@ export default function PatientHistoryPage() {
                   <th className="py-3 pr-4">Patient ID</th>
                   <th className="py-3 pr-4">Age</th>
                   <th className="py-3 pr-4">Gender</th>
-                  <th className="py-3 pr-4">Alert / Risk</th>
+                  <th className="py-3 pr-4">Risk / Probability</th>
                   <th className="py-3 pr-4">Last Prediction</th>
                   <th className="py-3">Actions</th>
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(({ patient, relatedAlert, riskLevel }) => (
-                  <tr key={patient.patient_id} className="border-b border-[#E2E8F0]/60">
-                    <td className="py-3 pr-4 font-mono text-xs text-slate-700">{patient.patient_id}</td>
-                    <td className="py-3 pr-4 text-slate-600">{safeValue(patient.age)}</td>
-                    <td className="py-3 pr-4 text-slate-600">{safeValue(patient.gender)}</td>
+                {filtered.map((record) => (
+                  <tr key={record.prediction_id} className="border-b border-[#E2E8F0]/60">
+                    <td className="py-3 pr-4 font-mono text-xs text-slate-700">{record.patient_id}</td>
+                    <td className="py-3 pr-4 text-slate-600">{safeValue(record.age)}</td>
+                    <td className="py-3 pr-4 text-slate-600">{safeValue(record.gender)}</td>
                     <td className="py-3 pr-4">
-                      {riskLevel === 'Not available' ? (
-                        <span className="text-xs text-slate-500">Not available</span>
-                      ) : (
-                        <RiskBadge riskLevel={String(riskLevel)} />
-                      )}
+                      <div className="flex items-center gap-2">
+                        <RiskBadge riskLevel={record.risk_level} />
+                        <span className="text-xs font-medium text-slate-500">
+                          {formatProbability(record.sepsis_probability)}
+                        </span>
+                      </div>
                     </td>
                     <td className="py-3 pr-4 text-xs text-slate-500">
-                      {relatedAlert?.created_at
-                        ? formatDateTime(relatedAlert.created_at)
-                        : 'Pending endpoint'}
+                      {record.created_at ? formatDateTime(record.created_at) : '—'}
                     </td>
                     <td className="py-3">
                       <div className="flex gap-1.5">
-                        <Link
-                          to="/predict/result"
+                        <button
+                          type="button"
+                          onClick={() => openRecordInSession(record, '/predict/result')}
                           className="flex items-center gap-1 rounded border border-[#00478d]/30 px-2 py-1 text-xs text-[#00478d] hover:bg-[#00478d]/10"
                         >
                           <Eye size={11} /> View Details
-                        </Link>
-                        <Link
-                          to="/assistant"
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openRecordInSession(record, '/assistant')}
                           className="flex items-center gap-1 rounded border border-teal-200 px-2 py-1 text-xs text-teal-700 hover:bg-teal-50"
                         >
                           <Bot size={11} /> Ask AI
-                        </Link>
+                        </button>
                         <Link
                           to="/alerts"
                           className="flex items-center gap-1 rounded border border-orange-200 px-2 py-1 text-xs text-orange-700 hover:bg-orange-50"

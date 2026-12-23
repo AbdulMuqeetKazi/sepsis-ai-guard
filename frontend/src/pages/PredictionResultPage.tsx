@@ -80,11 +80,18 @@ export default function PredictionResultPage() {
             <BrainCircuit size={16} className="text-[#00478d]" />
             <h3 className="text-sm font-semibold text-slate-900">ML Explanation</h3>
           </div>
-          <ul className="space-y-2 text-sm leading-relaxed text-slate-700">
-            {result.explanation.map((item) => (
-              <li key={item}>• {item}</li>
-            ))}
-          </ul>
+          {result.explanation.length === 0 ? (
+            <p className="text-sm leading-relaxed text-slate-600">
+              All provided vital signs and laboratory values are within standard clinical reference
+              thresholds; no high-risk rule triggers were flagged.
+            </p>
+          ) : (
+            <ul className="space-y-2 text-sm leading-relaxed text-slate-700">
+              {result.explanation.map((item) => (
+                <li key={item}>• {item}</li>
+              ))}
+            </ul>
+          )}
         </Card>
 
         <Card className="p-5">

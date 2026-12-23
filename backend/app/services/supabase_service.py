@@ -35,7 +35,7 @@ def _failure(operation: str, exc: Exception, **extra: Any) -> dict[str, Any]:
 
 
 def _memory_success(record: dict[str, Any], storage_key: str) -> dict[str, Any]:
-    return {"saved": True, "id": record["id"], "storage": "memory", storage_key: record}
+    return {"saved": True, "id": record["id"], "storage": "memory", storage_key: record["id"]}
 
 
 @lru_cache
@@ -403,6 +403,151 @@ def get_alerts(limit: int = 20) -> list[dict[str, Any]]:
 def get_recent_alerts(limit: int = 20) -> list[dict[str, Any]]:
     """Backward-compatible alias for get_alerts."""
     return get_alerts(limit=limit)
+
+
+def _parse_explanation(raw: Any) -> list[str]:
+    """Normalize explanation field from Supabase (list or JSON string)."""
+    if isinstance(raw, list):
+        return [str(item) for item in raw]
+    if isinstance(raw, str):
+        try:
+            import json
+
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(item) for item in parsed]
+        except Exception:
+            pass
+        return [raw] if raw.strip() else []
+    return []
+
+
+def get_patient_history(limit: int = 50) -> list[dict[str, Any]]:
+    """Fetch recent prediction history enriched with patient, vitals, and alert info."""
+    client = _get_client()
+    if client is None:
+        patients_by_id = {p["id"]: p for p in _memory_patients.values()}
+        vitals_by_id = {v["id"]: v for v in _memory_vitals}
+        alerts_by_pred = {a.get("prediction_id"): a for a in _memory_alerts if a.get("prediction_id")}
+
+        history: list[dict[str, Any]] = []
+        for pred in reversed(_memory_predictions[-limit:]):
+            p_uuid = pred.get("patient_id")
+            v_id = pred.get("vitals_id")
+            patient_row = patients_by_id.get(p_uuid, {})
+            vitals_row = vitals_by_id.get(v_id, {})
+            alert_row = alerts_by_pred.get(pred.get("id"))
+            vitals_dict = {
+                f: vitals_row[f]
+                for f in FEATURE_FIELDS
+                if f in vitals_row and vitals_row[f] is not None
+            }
+            history.append(
+                {
+                    "prediction_id": pred.get("id"),
+                    "patient_uuid": p_uuid,
+                    "patient_id": patient_row.get("patient_code") or p_uuid or "Unknown",
+                    "vitals_id": v_id,
+                    "alert_id": alert_row.get("id") if alert_row else None,
+                    "age": vitals_dict.get("age") if vitals_dict.get("age") is not None else patient_row.get("age"),
+                    "gender": vitals_dict.get("gender") if vitals_dict.get("gender") is not None else patient_row.get("gender"),
+                    "sepsis_probability": float(pred.get("sepsis_probability", 0.0)),
+                    "risk_level": pred.get("risk_level", "Unknown"),
+                    "prediction": int(pred.get("prediction", 0)),
+                    "model_version": pred.get("model_version", "v1.0.0"),
+                    "explanation": _parse_explanation(pred.get("explanation")),
+                    "recommendation": pred.get("recommendation", ""),
+                    "created_at": pred.get("created_at"),
+                    "vitals": vitals_dict,
+                }
+            )
+        return history
+
+    try:
+        preds_res = (
+            client.table("predictions")
+            .select("*")
+            .order("created_at", desc=True)
+            .limit(limit)
+            .execute()
+        )
+        preds = preds_res.data or []
+        if not preds:
+            return []
+
+        patient_uuids = list({p["patient_id"] for p in preds if p.get("patient_id")})
+        vitals_ids = list({p["vitals_id"] for p in preds if p.get("vitals_id")})
+        pred_ids = list({p["id"] for p in preds if p.get("id")})
+
+        patients_by_id: dict[str, dict[str, Any]] = {}
+        if patient_uuids:
+            p_res = (
+                client.table("patients")
+                .select("id, patient_code, age, gender")
+                .in_("id", patient_uuids)
+                .execute()
+            )
+            patients_by_id = {row["id"]: row for row in (p_res.data or [])}
+
+        vitals_by_id: dict[str, dict[str, Any]] = {}
+        if vitals_ids:
+            v_res = (
+                client.table("patient_vitals")
+                .select("*")
+                .in_("id", vitals_ids)
+                .execute()
+            )
+            vitals_by_id = {row["id"]: row for row in (v_res.data or [])}
+
+        alerts_by_pred: dict[str, dict[str, Any]] = {}
+        if pred_ids:
+            a_res = (
+                client.table("alerts")
+                .select("id, prediction_id")
+                .in_("prediction_id", pred_ids)
+                .execute()
+            )
+            alerts_by_pred = {
+                row["prediction_id"]: row
+                for row in (a_res.data or [])
+                if row.get("prediction_id")
+            }
+
+        history = []
+        for pred in preds:
+            p_uuid = pred.get("patient_id")
+            v_id = pred.get("vitals_id")
+            patient_row = patients_by_id.get(p_uuid, {})
+            vitals_row = vitals_by_id.get(v_id, {})
+            alert_row = alerts_by_pred.get(pred.get("id"))
+            vitals_dict = {
+                f: vitals_row[f]
+                for f in FEATURE_FIELDS
+                if f in vitals_row and vitals_row[f] is not None
+            }
+            history.append(
+                {
+                    "prediction_id": pred.get("id"),
+                    "patient_uuid": p_uuid,
+                    "patient_id": patient_row.get("patient_code") or p_uuid or "Unknown",
+                    "vitals_id": v_id,
+                    "alert_id": alert_row.get("id") if alert_row else None,
+                    "age": vitals_dict.get("age") if vitals_dict.get("age") is not None else patient_row.get("age"),
+                    "gender": vitals_dict.get("gender") if vitals_dict.get("gender") is not None else patient_row.get("gender"),
+                    "sepsis_probability": float(pred.get("sepsis_probability", 0.0)),
+                    "risk_level": pred.get("risk_level", "Unknown"),
+                    "prediction": int(pred.get("prediction", 0)),
+                    "model_version": pred.get("model_version", "v1.0.0"),
+                    "explanation": _parse_explanation(pred.get("explanation")),
+                    "recommendation": pred.get("recommendation", ""),
+                    "created_at": pred.get("created_at"),
+                    "vitals": vitals_dict,
+                }
+            )
+        return history
+    except Exception as exc:
+        logger.warning("get_patient_history failed: %s", exc)
+        return []
 
 
 def update_alert_status(alert_id: str, status: str) -> dict[str, Any]:

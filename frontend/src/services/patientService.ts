@@ -1,5 +1,5 @@
 import { apiClient, getApiErrorMessage } from '../config/api';
-import type { PatientInput, PatientRecord } from '../types/api';
+import type { PatientHistoryRecord, PatientInput, PatientRecord } from '../types/api';
 
 export async function getPatients(): Promise<{ count: number; patients: PatientRecord[] }> {
   try {
@@ -7,6 +7,20 @@ export async function getPatients(): Promise<{ count: number; patients: PatientR
     return data;
   } catch (error) {
     throw new Error(getApiErrorMessage(error, 'Failed to load patients'));
+  }
+}
+
+export async function getPatientHistory(
+  limit = 50,
+): Promise<{ count: number; history: PatientHistoryRecord[] }> {
+  try {
+    const { data } = await apiClient.get<{ count: number; history: PatientHistoryRecord[] }>(
+      '/patients/history',
+      { params: { limit } },
+    );
+    return data;
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error, 'Failed to load patient history'));
   }
 }
 
