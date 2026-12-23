@@ -1,0 +1,7 @@
+docs/**
+.planning/**
+*.md
+README.md
+CHANGELOG.md
+CONTRIBUTING.md
+LICENSE.md

@@ -1,5 +1,5 @@
 import { BrainCircuit, Info } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Card, ErrorBanner, LoadingState } from '../components/common/UiPrimitives';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -9,12 +9,26 @@ import * as patientService from '../services/patientService';
 import * as predictionService from '../services/predictionService';
 import type { PatientInput } from '../types/api';
 import {
+  getPredictionPreset,
+  nextPatientCode,
+  PREDICTION_PRESETS,
+  presetClinicalValues,
+  type PredictionPresetId,
+} from '../utils/predictionPresets';
+import {
   deriveAbnormalFeatures,
   EMPTY_PATIENT_FORM,
   parseNumericField,
 } from '../utils/vitalsUtils';
 
 const sections = ['Patient Details', 'Vital Signs', 'Laboratory Values', 'Clinical Severity Scores'];
+
+const PRESET_BUTTON_CLASS: Record<PredictionPresetId, string> = {
+  low: 'border-green-300 bg-green-50 text-green-800 hover:bg-green-100',
+  medium: 'border-yellow-300 bg-yellow-50 text-yellow-900 hover:bg-yellow-100',
+  high: 'border-orange-300 bg-orange-50 text-orange-800 hover:bg-orange-100',
+  critical: 'border-red-300 bg-red-50 text-red-800 hover:bg-red-100',
+};
 
 type FormState = PatientInput & { patientCode: string };
 
@@ -158,9 +172,29 @@ export default function NewPredictionPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [loadedPreset, setLoadedPreset] = useState<PredictionPresetId | null>(null);
+  const [presetNotice, setPresetNotice] = useState<string | null>(null);
+  const issuedPatientCodes = useRef<string[]>(['P001']);
 
   const updateField = (key: keyof FormState, value: string) => {
     setForm((current) => ({ ...current, [key]: value }));
+  };
+
+  const loadPreset = (presetId: PredictionPresetId) => {
+    const preset = getPredictionPreset(presetId);
+
+    const patientCode = nextPatientCode(issuedPatientCodes.current);
+    issuedPatientCodes.current = [...issuedPatientCodes.current, patientCode];
+
+    setForm({
+      ...EMPTY_PATIENT_FORM,
+      ...presetClinicalValues(preset),
+      patientCode,
+    });
+    setLoadedPreset(presetId);
+    setError(null);
+    setSuccess(null);
+    setPresetNotice(`${preset.label.replace(/^Load /, '')} preset loaded for patient ${patientCode}. Edit any field, then run prediction.`);
   };
 
   const buildPayload = (): PatientInput => ({
@@ -286,6 +320,39 @@ export default function NewPredictionPage() {
       <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
         {/* Left — prediction form */}
         <div className="flex-1 min-w-0">
+          <section
+            aria-label="Quick Test Case Presets"
+            className="mb-5 rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm"
+          >
+            <h2 className="text-sm font-semibold text-slate-900">Quick Test Case Presets</h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Fills the form for a manual test. The preset name is not a prediction — Run Prediction still submits these values to the model.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+              {PREDICTION_PRESETS.map((preset) => {
+                const selected = loadedPreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => loadPreset(preset.id)}
+                    aria-pressed={selected}
+                    className={`rounded-lg border px-2.5 py-2 text-xs font-semibold transition-colors ${PRESET_BUTTON_CLASS[preset.id]} ${
+                      selected ? 'ring-2 ring-[#00478d]/30 ring-offset-1' : ''
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+            {presetNotice && (
+              <p role="status" className="mt-3 text-xs font-medium text-[#00478d]">
+                {presetNotice}
+              </p>
+            )}
+          </section>
+
           <div className="mb-6 flex gap-0">
             {sections.map((label, index) => (
               <button
